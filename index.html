@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Phase 0 device tests for a meditation companion: background timers, motion, taps, audio, battery.">
+<meta name="mrbd-web-app-capable" content="yes">
+<title>Still phase 0</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: #000; color: #e8e8e8; font: 20px/1.3 system-ui, sans-serif; touch-action: none; }
+  #wrap { display: flex; flex-direction: column; height: 100%; padding: 4%; gap: 2%; }
+  #stats { flex: 0 0 auto; border: 2px solid #333; border-radius: 12px; padding: 2% 3%; }
+  #stats div { display: flex; justify-content: space-between; }
+  #stats b { color: #7fd; font-weight: 600; }
+  #menu { flex: 1 1 auto; display: flex; flex-direction: column; gap: 1.5%; overflow: hidden; }
+  button { font: inherit; color: #e8e8e8; background: #111; border: 2px solid #444; border-radius: 10px; padding: 1.5% 3%; text-align: left; }
+  button:focus { outline: none; border-color: #7fd; color: #fff; background: #1a2a28; }
+  #msg { flex: 0 0 auto; color: #fc8; min-height: 1.3em; font-size: 18px; }
+  #results { display: none; position: fixed; inset: 0; background: #000; padding: 4%; font-size: 16px; overflow: auto; white-space: pre-wrap; }
+  #results.on { display: block; }
+  .dim #stats, .dim #menu, .dim #msg { opacity: 0.15; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stats">
+    <div><span>Run</span><b id="sRun">idle</b></div>
+    <div><span>Max gap</span><b id="sGap">0 s</b></div>
+    <div><span>Stillness</span><b id="sStill">no data</b></div>
+    <div><span>Inputs</span><b id="sIn">0</b></div>
+    <div><span>Battery</span><b id="sBat">?</b></div>
+  </div>
+  <div id="menu">
+    <button id="bRun">Start 20-min run</button>
+    <button id="bTap">Tap test: off</button>
+    <button id="bWA">Bell: Web Audio</button>
+    <button id="bEl">Bell: audio element</button>
+    <button id="bTTS">Bell: speech</button>
+    <button id="bRes">Results</button>
+    <button id="bClr">Clear log</button>
+  </div>
+  <div id="msg"></div>
+</div>
+<pre id="results" tabindex="0"></pre>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const KEY = 'still_phase0_v1';
+  const now = () => Date.now();
+  const hhmmss = t => new Date(t).toTimeString().slice(0, 8);
+
+  // ---------- persistent state ----------
+  let S = load() || fresh();
+  function fresh() {
+    return { log: [], run: null, inputs: { Enter: 0, ArrowUp: 0, ArrowDown: 0, ArrowLeft: 0, ArrowRight: 0, Back: 0, pointer: 0 },
+             tapTest: null, lastTick: null, maxGap: 0, support: {} };
+  }
+  function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+  function log(kind, detail) {
+    S.log.push({ t: now(), kind, detail: detail ?? '' });
+    if (S.log.length > 500) S.log.shift();
+    save();
+  }
+  function msg(s) { $('msg').textContent = s; }
+
+  // ---------- load / reload detection ----------
+  if (S.lastTick) {
+    const gap = (now() - S.lastTick) / 1000;
+    log('page-load', `gap since last tick ${gap.toFixed(1)} s` + (S.run && !S.run.done ? ' (run was in progress)' : ''));
+    noteGap(gap);
+  } else {
+    log('page-load', 'first load');
+  }
+
+  // ---------- capabilities ----------
+  S.support = {
+    deviceMotion: typeof DeviceMotionEvent !== 'undefined',
+    motionPermissionCall: typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function',
+    audioContext: !!(window.AudioContext || window.webkitAudioContext),
+    speech: 'speechSynthesis' in window,
+    battery: 'getBattery' in navigator,
+    wakeLock: 'wakeLock' in navigator,
+    ua: navigator.userAgent,
+    viewport: `${innerWidth}x${innerHeight} @${devicePixelRatio}x`
+  };
+  save();
+
+  // ---------- tick / gap detection ----------
+  function noteGap(g) {
+    if (g > S.maxGap) S.maxGap = g;
+    if (g > 3) log('gap', `${g.toFixed(1)} s with no timer tick`);
+  }
+  setInterval(() => {
+    const t = now();
+    if (S.lastTick) {
+      const g = (t - S.lastTick) / 1000;
+      if (g > 3) noteGap(g); else if (g > S.maxGap) S.maxGap = g;
+    }
+    S.lastTick = t;
+    runTick(t);
+    render();
+    save();
+  }, 1000);
+
+  // ---------- lifecycle events ----------
+  document.addEventListener('visibilitychange', () => log('visibility', document.visibilityState));
+  addEventListener('pagehide', e => log('pagehide', e.persisted ? 'persisted' : ''));
+  addEventListener('pageshow', e => log('pageshow', e.persisted ? 'from bfcache' : ''));
+  document.addEventListener('freeze', () => log('freeze'));
+  document.addEventListener('resume', () => log('resume'));
+  addEventListener('blur', () => log('window-blur'));
+  addEventListener('focus', () => log('window-focus'));
+
+  // ---------- Back capture ----------
+  history.pushState({ still: 1 }, '');
+  addEventListener('popstate', () => {
+    S.inputs.Back++;
+    log('input', 'Back');
+    if ($('results').classList.contains('on')) { $('results').classList.remove('on'); $('bRes').focus(); }
+    else msg('Back captured. Press Back again within 3 s to exit.');
+    // re-arm unless user presses twice quickly
+    const armed = now();
+    setTimeout(() => { if (now() - armed >= 3000) history.pushState({ still: 1 }, ''); }, 3000);
+    render(); save();
+  });
+
+  // ---------- inputs ----------
+  document.addEventListener('keydown', e => {
+    if (e.key in S.inputs) {
+      S.inputs[e.key]++;
+      if (S.tapTest) {
+        S.tapTest.counts[e.key] = (S.tapTest.counts[e.key] || 0) + 1;
+        if (e.key === 'Enter' && document.activeElement !== $('bTap')) { e.preventDefault(); }
+      }
+      log('input', e.key);
+      render();
+    }
+  });
+  document.addEventListener('pointerdown', () => { S.inputs.pointer++; log('input', 'pointerdown'); });
+
+  // ---------- motion / stillness ----------
+  let motionOn = false, samples = [], lastMotion = 0, motionCount = 0, motionRateStart = 0;
+  async function startMotion() {
+    if (motionOn) return true;
+    try {
+      const C = (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') ? DeviceMotionEvent
+              : (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') ? DeviceOrientationEvent : null;
+      if (C) {
+        const r = await C.requestPermission();
+        log('motion-permission', r);
+        if (r !== 'granted') return false;
+      }
+    } catch (e) { log('motion-permission-error', String(e)); }
+    addEventListener('devicemotion', onMotion);
+    motionOn = true; motionRateStart = now(); motionCount = 0;
+    log('motion', 'listener added');
+    return true;
+  }
+  function onMotion(e) {
+    const r = e.rotationRate;
+    if (!r || r.alpha == null) return;
+    const mag = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0); // deg/s
+    const t = now();
+    lastMotion = t; motionCount++;
+    samples.push([t, mag]);
+    while (samples.length && samples[0][0] < t - 10000) samples.shift();
+    if (S.run && !S.run.done) {
+      S.run.motionSamples = (S.run.motionSamples || 0) + 1;
+      if (S.run.lastMotionT && t - S.run.lastMotionT > 3000) log('motion-gap', `${((t - S.run.lastMotionT) / 1000).toFixed(1)} s`);
+      S.run.lastMotionT = t;
+    }
+  }
+  function stillness() {
+    if (!motionOn) return 'off';
+    if (!lastMotion) return 'no readings yet';
+    const age = (now() - lastMotion) / 1000;
+    if (age > 2) return `stale ${age.toFixed(0)} s`;
+    const avg = samples.reduce((a, s) => a + s[1], 0) / samples.length;
+    const hz = motionCount / Math.max(1, (now() - motionRateStart) / 1000);
+    // 0 deg/s avg -> 100, 20 deg/s -> 0
+    const score = Math.max(0, Math.min(100, Math.round(100 - avg * 5)));
+    return `${score} (${avg.toFixed(1)}°/s, ${hz.toFixed(0)} Hz)`;
+  }
+
+  // ---------- audio ----------
+  let actx = null;
+  function bellWebAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) { log('bell-webaudio', 'no AudioContext'); return 'no AudioContext'; }
+      if (!actx) actx = new AC();
+      if (actx.state === 'suspended') actx.resume();
+      const t = actx.currentTime;
+      [[528, 1], [1056, 0.3], [1584, 0.15]].forEach(([f, g]) => {
+        const o = actx.createOscillator(), v = actx.createGain();
+        o.frequency.value = f; o.connect(v); v.connect(actx.destination);
+        v.gain.setValueAtTime(0.0001, t);
+        v.gain.exponentialRampToValueAtTime(0.4 * g, t + 0.02);
+        v.gain.exponentialRampToValueAtTime(0.0001, t + 4);
+        o.start(t); o.stop(t + 4.1);
+      });
+      log('bell-webaudio', `played, context ${actx.state}`);
+      return 'played (' + actx.state + ')';
+    } catch (e) { log('bell-webaudio-error', String(e)); return 'error: ' + e; }
+  }
+  let bellURL = null;
+  function makeBellWav() {
+    const sr = 22050, n = sr * 4, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+    const w = (o, s) => [...s].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+    d.setUint32(24, sr, true); d.setUint32(28, sr * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true);
+    w(36, 'data'); d.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, env = Math.exp(-t * 1.3) * Math.min(1, t * 50);
+      const s = Math.sin(2 * Math.PI * 528 * t) + 0.3 * Math.sin(2 * Math.PI * 1056 * t) + 0.15 * Math.sin(2 * Math.PI * 1584 * t);
+      d.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s * env * 0.4)) * 32767, true);
+    }
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+  function bellElement() {
+    try {
+      if (!bellURL) bellURL = makeBellWav();
+      const a = new Audio(bellURL);
+      a.play().then(() => log('bell-element', 'play() resolved'))
+              .catch(e => { log('bell-element-error', String(e)); msg('audio element: ' + e.name); });
+      return 'play() called';
+    } catch (e) { log('bell-element-error', String(e)); return 'error: ' + e; }
+  }
+  function bellSpeech() {
+    try {
+      if (!('speechSynthesis' in window)) { log('bell-speech', 'no speechSynthesis'); return 'no speechSynthesis'; }
+      const u = new SpeechSynthesisUtterance('Bell.');
+      u.rate = 0.8;
+      u.onend = () => log('bell-speech', 'end');
+      u.onerror = e => log('bell-speech-error', e.error || 'error');
+      speechSynthesis.speak(u);
+      log('bell-speech', 'speak called');
+      return 'speak called';
+    } catch (e) { log('bell-speech-error', String(e)); return 'error: ' + e; }
+  }
+  const BELLS = [['Web Audio', bellWebAudio], ['audio element', bellElement], ['speech', bellSpeech]];
+
+  // ---------- battery ----------
+  let bat = null;
+  if ('getBattery' in navigator) {
+    navigator.getBattery().then(b => {
+      bat = b;
+      log('battery', `${Math.round(b.level * 100)}% charging=${b.charging}`);
+      b.addEventListener('levelchange', () => log('battery', `${Math.round(b.level * 100)}%`));
+      b.addEventListener('chargingchange', () => log('battery', `charging=${b.charging}`));
+      render();
+    }).catch(e => log('battery-error', String(e)));
+  }
+  const batPct = () => bat ? Math.round(bat.level * 100) : null;
+
+  // ---------- wake lock (try only; we want to know if the display can stay on) ----------
+  async function tryWakeLock() {
+    if (!('wakeLock' in navigator)) { log('wakelock', 'not supported'); return; }
+    try { const l = await navigator.wakeLock.request('screen'); log('wakelock', 'granted');
+          l.addEventListener('release', () => log('wakelock', 'released')); }
+    catch (e) { log('wakelock-error', String(e)); }
+  }
+
+  // ---------- 20-minute run ----------
+  const RUN_MIN = 20;
+  async function startRun() {
+    if (S.run && !S.run.done) { endRun('stopped by user'); return; }
+    S.maxGap = 0;
+    S.run = { start: now(), end: now() + RUN_MIN * 60000, nextBell: 1, done: false, batStart: batPct(), motionSamples: 0 };
+    log('run-start', `${RUN_MIN} min, battery ${S.run.batStart ?? '?'}%`);
+    bellWebAudio(); // unlock audio on a user gesture
+    await startMotion();
+    msg('Run started. Let the display sleep. Bells every minute: Web Audio, element, speech, repeat.');
+    document.body.classList.add('dim');
+    save(); render();
+  }
+  function runTick(t) {
+    const r = S.run;
+    if (!r || r.done) return;
+    const minute = Math.floor((t - r.start) / 60000);
+    if (minute >= r.nextBell && minute < RUN_MIN) {
+      const late = ((t - (r.start + r.nextBell * 60000)) / 1000).toFixed(1);
+      const [name, fn] = BELLS[(r.nextBell - 1) % 3];
+      log('run-bell', `min ${r.nextBell} via ${name}, ${late} s late`);
+      fn();
+      r.nextBell = minute + 1;
+    }
+    if (t >= r.end) { bellWebAudio(); bellSpeech(); endRun('completed'); }
+  }
+  function endRun(why) {
+    const r = S.run; r.done = true; r.batEnd = batPct();
+    const mins = ((now() - r.start) / 60000).toFixed(1);
+    log('run-end', `${why} after ${mins} min; battery ${r.batStart ?? '?'}% → ${r.batEnd ?? '?'}%; motion samples ${r.motionSamples}; max gap ${S.maxGap.toFixed(1)} s`);
+    document.body.classList.remove('dim');
+    msg(`Run ${why}. Open Results.`);
+    save(); render();
+  }
+  // a run that ended while the page was dead
+  if (S.run && !S.run.done && now() >= S.run.end) endRun('ended while page was not running');
+  else if (S.run && !S.run.done) document.body.classList.add('dim');
+
+  // ---------- tap test ----------
+  function toggleTap() {
+    if (S.tapTest) {
+      const tt = S.tapTest, secs = ((now() - tt.start) / 1000).toFixed(0);
+      log('tap-test-end', `${secs} s: ` + JSON.stringify(tt.counts));
+      msg(`Tap test ${secs} s: ` + Object.entries(tt.counts).map(([k, v]) => `${k} ${v}`).join(', '));
+      S.tapTest = null;
+    } else {
+      S.tapTest = { start: now(), counts: {} };
+      log('tap-test-start');
+      msg('Tap test on. Eyes closed. Tap deliberately N times, then rest your hand. Select this button again to stop.');
+    }
+    $('bTap').textContent = 'Tap test: ' + (S.tapTest ? 'ON' : 'off');
+    save();
+  }
+
+  // ---------- results ----------
+  function showResults() {
+    const r = S.run;
+    const lines = [
+      'STILL PHASE 0 RESULTS  ' + new Date().toLocaleString(),
+      '',
+      'Support: ' + Object.entries(S.support).filter(([k]) => k !== 'ua').map(([k, v]) => `${k}=${v}`).join(' '),
+      'UA: ' + S.support.ua,
+      'Run: ' + (r ? `${hhmmss(r.start)} ${r.done ? 'done' : 'in progress'}; battery ${r.batStart ?? '?'}→${r.batEnd ?? batPct() ?? '?'}%; motion samples ${r.motionSamples || 0}` : 'none'),
+      'Max timer gap: ' + S.maxGap.toFixed(1) + ' s',
+      'Inputs: ' + Object.entries(S.inputs).map(([k, v]) => `${k} ${v}`).join(', '),
+      '',
+      'LOG (newest first):'
+    ].concat(S.log.slice().reverse().map(e => `${hhmmss(e.t)} ${e.kind} ${e.detail}`));
+    $('results').textContent = lines.join('\n');
+    $('results').classList.add('on');
+    $('results').focus();
+    console.log(lines.join('\n'));
+  }
+  $('results').addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { $('results').scrollBy(0, 120); e.preventDefault(); }
+    if (e.key === 'ArrowUp') { $('results').scrollBy(0, -120); e.preventDefault(); }
+    if (e.key === 'Enter') { $('results').classList.remove('on'); $('bRes').focus(); e.preventDefault(); }
+  });
+
+  // ---------- render ----------
+  function render() {
+    const r = S.run;
+    $('sRun').textContent = !r ? 'idle' : r.done ? 'done' :
+      (() => { const s = Math.max(0, Math.round((r.end - now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} left`; })();
+    $('sGap').textContent = S.maxGap.toFixed(1) + ' s';
+    $('sStill').textContent = stillness();
+    $('sIn').textContent = Object.values(S.inputs).reduce((a, b) => a + b, 0);
+    $('sBat').textContent = bat ? `${batPct()}%${bat.charging ? ' ⚡' : ''}` : (S.support.battery ? '…' : 'n/a');
+    $('bRun').textContent = r && !r.done ? 'Stop run' : `Start ${RUN_MIN}-min run`;
+  }
+
+  // ---------- wiring ----------
+  $('bRun').addEventListener('click', startRun);
+  $('bTap').addEventListener('click', toggleTap);
+  $('bWA').addEventListener('click', () => msg('Web Audio: ' + bellWebAudio()));
+  $('bEl').addEventListener('click', () => msg('Audio element: ' + bellElement()));
+  $('bTTS').addEventListener('click', () => msg('Speech: ' + bellSpeech()));
+  $('bRes').addEventListener('click', showResults);
+  $('bClr').addEventListener('click', () => { const sup = S.support; S = fresh(); S.support = sup; save(); log('cleared'); msg('Log cleared.'); render(); });
+  $('bTap').textContent = 'Tap test: ' + (S.tapTest ? 'ON' : 'off');
+  render();
+  $('bRun').focus();
+})();
+</script>
+</body>
+</html>
