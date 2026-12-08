@@ -51,7 +51,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const KEY = 'still_phase0_v1';
-  const VERSION = '3';   // bump on every change; shown on screen
+  const VERSION = '4';   // bump on every change; shown on screen
   const now = () => Date.now();
   const hhmmss = t => new Date(t).toTimeString().slice(0, 8);
 
@@ -150,6 +150,13 @@
     const el = document.elementFromPoint(e.clientX, e.clientY);
     log('input', `pointerdown at ${Math.round(e.clientX)},${Math.round(e.clientY)} on ${el && el.id || el && el.tagName || '?'}`);
   });
+
+  // The glasses deliver a tap as a click in the middle of the screen. Pressing
+  // the pointer would move the highlight to whatever button sits there, so stop
+  // that: only swipes move the highlight.
+  ['pointerdown', 'mousedown'].forEach(t => document.addEventListener(t, e => {
+    if (!$('results').classList.contains('on')) e.preventDefault();
+  }, true));
 
   // A tap acts on the highlighted button, whatever the glasses send for it:
   // Enter, a click at some screen position, or both. One tap = one action.
