@@ -31,6 +31,7 @@
     <div><span>Stillness</span><b id="sStill">no data</b></div>
     <div><span>Inputs</span><b id="sIn">0</b></div>
     <div><span>Battery</span><b id="sBat">?</b></div>
+    <div><span>Version</span><b id="sVer">?</b></div>
   </div>
   <div id="menu">
     <button id="bRun">Start 20-min run</button>
@@ -40,6 +41,7 @@
     <button id="bTTS">Bell: speech</button>
     <button id="bRes">Results</button>
     <button id="bClr">Clear log</button>
+    <button id="bReload">Reload page (get latest)</button>
   </div>
   <div id="msg"></div>
 </div>
@@ -48,6 +50,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const KEY = 'still_phase0_v1';
+  const VERSION = '3 (12-07 tap fix)';   // bump on every change; shown on screen
   const now = () => Date.now();
   const hhmmss = t => new Date(t).toTimeString().slice(0, 8);
 
@@ -361,7 +364,7 @@
   function showResults() {
     const r = S.run;
     const lines = [
-      'STILL PHASE 0 RESULTS  ' + new Date().toLocaleString(),
+      'STILL PHASE 0 RESULTS  v' + VERSION + '  ' + new Date().toLocaleString(),
       '',
       'Support: ' + Object.entries(S.support).filter(([k]) => k !== 'ua').map(([k, v]) => `${k}=${v}`).join(' '),
       'UA: ' + S.support.ua,
@@ -401,6 +404,12 @@
   $('bEl').addEventListener('activate', () => msg('Audio element: ' + bellElement()));
   $('bTTS').addEventListener('activate', () => msg('Speech: ' + bellSpeech()));
   $('bRes').addEventListener('activate', showResults);
+  $('sVer').textContent = VERSION;
+  $('bReload').addEventListener('activate', () => {
+    log('reload', 'from ' + VERSION); save();
+    // A new query string is a new address, so no saved copy can answer it.
+    location.replace(location.pathname + '?v=' + Date.now());
+  });
   $('bClr').addEventListener('activate', () => { const sup = S.support; S = fresh(); S.support = sup; save(); log('cleared'); msg('Log cleared.'); render(); });
   $('bTap').textContent = 'Tap test: ' + (S.tapTest ? 'ON' : 'off');
   render();
