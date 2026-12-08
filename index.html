@@ -202,6 +202,13 @@
         v.gain.exponentialRampToValueAtTime(0.0001, t + 4);
         o.start(t); o.stop(t + 4.1);
       });
+      // Release the audio session after the bell, so the phone can bring Calm back up.
+      const ctx = actx;
+      setTimeout(() => {
+        ctx.close().then(() => log('bell-webaudio', 'context closed (audio released)'))
+                   .catch(e => log('bell-webaudio-error', 'close: ' + e));
+        if (actx === ctx) actx = null;
+      }, 4500);
       log('bell-webaudio', `played, context ${actx.state}`);
       return 'played (' + actx.state + ')';
     } catch (e) { log('bell-webaudio-error', String(e)); return 'error: ' + e; }
@@ -225,6 +232,8 @@
     try {
       if (!bellURL) bellURL = makeBellWav();
       const a = new Audio(bellURL);
+      // Release the audio session after the bell, so the phone can bring Calm back up.
+      a.onended = () => { a.removeAttribute('src'); a.load(); log('bell-element', 'ended, released'); };
       a.play().then(() => log('bell-element', 'play() resolved'))
               .catch(e => { log('bell-element-error', String(e)); msg('audio element: ' + e.name); });
       return 'play() called';
