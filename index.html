@@ -51,7 +51,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const KEY = 'still_phase0_v1';
-  const VERSION = '4';   // bump on every change; shown on screen
+  const VERSION = '5';   // bump on every change; shown on screen
   const now = () => Date.now();
   const hhmmss = t => new Date(t).toTimeString().slice(0, 8);
 
@@ -369,11 +369,26 @@
   }
 
   // ---------- results ----------
+  function lastLog(kind, startsWith) {
+    for (let i = S.log.length - 1; i >= 0; i--) {
+      const e = S.log[i];
+      if (e.kind === kind && (!startsWith || String(e.detail).startsWith(startsWith))) return String(e.detail);
+    }
+    return null;
+  }
   function showResults() {
     const r = S.run;
     const lines = [
       'STILL PHASE 0 RESULTS  v' + VERSION + '  ' + new Date().toLocaleString(),
       '',
+      'TELL ROBIN THESE FIVE LINES:',
+      '1 Tap test: ' + (lastLog('tap-test-end') || 'not run'),
+      '2 Run: ' + (r ? `${r.done ? 'finished' : 'not finished'}, battery ${r.batStart ?? '?'} to ${r.batEnd ?? batPct() ?? '?'}%` : 'not run'),
+      '3 Longest pause: ' + S.maxGap.toFixed(0) + ' s',
+      '4 Inputs: ' + Object.entries(S.inputs).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', '),
+      '5 Last tap landed: ' + (lastLog('input', 'pointerdown') || 'no click seen'),
+      '',
+      'Details (Down to scroll, tap or Back to close):',
       'Support: ' + Object.entries(S.support).filter(([k]) => k !== 'ua').map(([k, v]) => `${k}=${v}`).join(' '),
       'UA: ' + S.support.ua,
       'Run: ' + (r ? `${hhmmss(r.start)} ${r.done ? 'done' : 'in progress'}; battery ${r.batStart ?? '?'}→${r.batEnd ?? batPct() ?? '?'}%; motion samples ${r.motionSamples || 0}` : 'none'),
