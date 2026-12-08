@@ -119,7 +119,8 @@
   addEventListener('popstate', () => {
     S.inputs.Back++;
     log('input', 'Back');
-    if ($('results').classList.contains('on')) { $('results').classList.remove('on'); $('bRes').focus(); }
+    if (S.tapTest) toggleTap();
+    else if ($('results').classList.contains('on')) { $('results').classList.remove('on'); $('bRes').focus(); }
     else msg('Back captured. Press Back again within 3 s to exit.');
     // re-arm unless user presses twice quickly
     const armed = now();
@@ -139,7 +140,35 @@
       render();
     }
   });
-  document.addEventListener('pointerdown', () => { S.inputs.pointer++; log('input', 'pointerdown'); });
+  document.addEventListener('pointerdown', e => {
+    S.inputs.pointer++;
+    if (S.tapTest) S.tapTest.counts.pointer = (S.tapTest.counts.pointer || 0) + 1;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    log('input', `pointerdown at ${Math.round(e.clientX)},${Math.round(e.clientY)} on ${el && el.id || el && el.tagName || '?'}`);
+  });
+
+  // A tap acts on the highlighted button, whatever the glasses send for it:
+  // Enter, a click at some screen position, or both. One tap = one action.
+  let lastActivate = 0;
+  function activateFocused(how) {
+    const el = document.activeElement;
+    if (now() - lastActivate < 400) { log('tap-dedup', how); return; }
+    lastActivate = now();
+    if (el && el.tagName === 'BUTTON') { log('activate', `${el.id} via ${how}`); el.dispatchEvent(new CustomEvent('activate')); }
+    else log('activate', `nothing highlighted (${how})`);
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || document.activeElement === $('results')) return;
+    e.preventDefault();
+    if (S.tapTest) return;   // during the tap test, taps are only counted
+    activateFocused('Enter');
+  });
+  document.addEventListener('click', e => {
+    if (e.target === $('results')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (S.tapTest) return;
+    activateFocused(e.detail ? `click on ${e.target.id || e.target.tagName}` : 'keyboard click');
+  }, true);
 
   // ---------- motion / stillness ----------
   let motionOn = false, samples = [], lastMotion = 0, motionCount = 0, motionRateStart = 0;
@@ -322,7 +351,7 @@
     } else {
       S.tapTest = { start: now(), counts: {} };
       log('tap-test-start');
-      msg('Tap test on. Eyes closed. Tap deliberately N times, then rest your hand. Select this button again to stop.');
+      msg('Tap test on. Eyes closed. Tap deliberately 10 times, then rest your hand 2 min. Press Back to stop.');
     }
     $('bTap').textContent = 'Tap test: ' + (S.tapTest ? 'ON' : 'off');
     save();
@@ -366,13 +395,13 @@
   }
 
   // ---------- wiring ----------
-  $('bRun').addEventListener('click', startRun);
-  $('bTap').addEventListener('click', toggleTap);
-  $('bWA').addEventListener('click', () => msg('Web Audio: ' + bellWebAudio()));
-  $('bEl').addEventListener('click', () => msg('Audio element: ' + bellElement()));
-  $('bTTS').addEventListener('click', () => msg('Speech: ' + bellSpeech()));
-  $('bRes').addEventListener('click', showResults);
-  $('bClr').addEventListener('click', () => { const sup = S.support; S = fresh(); S.support = sup; save(); log('cleared'); msg('Log cleared.'); render(); });
+  $('bRun').addEventListener('activate', startRun);
+  $('bTap').addEventListener('activate', toggleTap);
+  $('bWA').addEventListener('activate', () => msg('Web Audio: ' + bellWebAudio()));
+  $('bEl').addEventListener('activate', () => msg('Audio element: ' + bellElement()));
+  $('bTTS').addEventListener('activate', () => msg('Speech: ' + bellSpeech()));
+  $('bRes').addEventListener('activate', showResults);
+  $('bClr').addEventListener('activate', () => { const sup = S.support; S = fresh(); S.support = sup; save(); log('cleared'); msg('Log cleared.'); render(); });
   $('bTap').textContent = 'Tap test: ' + (S.tapTest ? 'ON' : 'off');
   render();
   $('bRun').focus();
